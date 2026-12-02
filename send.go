@@ -166,6 +166,13 @@ func send(ctx context.Context, args []string) error {
 
 	internals := m.cli.DangerousInternals()
 	tokenJID := internals.ResolveTCTokenStorageLID(ctx, target)
+	// The sender timestamp lives in memory and is only loaded from the store
+	// inside SendMessage. Read before that, it is always zero in a fresh process:
+	// the wait below then saw the load as "token issued" and hung up at once,
+	// killing the real query. Load it from the store first.
+	if stored, err := m.cli.Store.PrivacyTokens.GetPrivacyToken(ctx, tokenJID); err == nil && stored != nil {
+		internals.ValidateAndSetTCTokenSenderTS(tokenJID, stored.SenderTimestamp)
+	}
 	tokenBefore := internals.GetTCTokenSenderTS(tokenJID)
 
 	resp, err := m.cli.SendMessage(ctx, target, msg)
