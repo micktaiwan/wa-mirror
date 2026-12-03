@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -70,6 +72,40 @@ func connect(ctx context.Context, verbose bool) (*mirror, error) {
 	}
 	cli := whatsmeow.NewClient(device, log)
 	return &mirror{cli: cli, db: db}, nil
+}
+
+// dialRetries bounds the retries of a transient network failure.
+const dialRetries = 3
+
+// transientNetErr tells machine weather from an answer. The tailnet's resolver
+// drops out for a second or two and the identical dial passes right after
+// (03/12/2026: `lookup web.whatsapp.com: no such host` twice, then fine).
+func transientNetErr(err error) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return dnsErr.IsTemporary || dnsErr.IsTimeout || dnsErr.IsNotFound
+	}
+	return errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, context.DeadlineExceeded)
+}
+
+// connectWithRetry dials WhatsApp and retries only a transient network failure,
+// because whoever called is a read somebody is waiting on.
+func (m *mirror) connectWithRetry() error {
+	var err error
+	for attempt := range dialRetries {
+		if err = m.cli.Connect(); err == nil {
+			return nil
+		}
+		if attempt == dialRetries-1 || !transientNetErr(err) {
+			return err
+		}
+		time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
+	}
+	return err
 }
 
 func (m *mirror) linked() bool {

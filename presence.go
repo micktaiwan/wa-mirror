@@ -159,7 +159,7 @@ func lastSeen(ctx context.Context, args []string) error {
 		}
 	})
 
-	if err := m.cli.Connect(); err != nil {
+	if err := m.connectWithRetry(); err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	defer m.cli.Disconnect()
